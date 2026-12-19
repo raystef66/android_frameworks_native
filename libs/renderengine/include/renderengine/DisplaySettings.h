@@ -105,6 +105,13 @@ struct DisplaySettings {
 
     // For now, meaningful primarily when the TonemappingStrategy is Local
     float targetHdrSdrRatio = 1.f;
+
+    // Luminance in nits of HDR content that ends up at SDR white when HDR layers are tone mapped
+    // for an SDR output of a display that cannot show HDR. If > 0, it is used as the maximum
+    // luminance for tone mapping instead of maxLuminance, and HLG is tone mapped like PQ (see
+    // tonemap::Metadata::absoluteHlgForSdr). The HDR reference white is 203 nits. If <= 0, tone
+    // mapping uses maxLuminance.
+    float hdrToSdrWhiteNits = -1.f;
 };
 
 static inline bool operator==(const DisplaySettings& lhs, const DisplaySettings& rhs) {
@@ -116,7 +123,8 @@ static inline bool operator==(const DisplaySettings& lhs, const DisplaySettings&
             lhs.deviceHandlesColorTransform == rhs.deviceHandlesColorTransform &&
             lhs.orientation == rhs.orientation &&
             lhs.targetLuminanceNits == rhs.targetLuminanceNits &&
-            lhs.dimmingStage == rhs.dimmingStage && lhs.renderIntent == rhs.renderIntent;
+            lhs.dimmingStage == rhs.dimmingStage && lhs.renderIntent == rhs.renderIntent &&
+            lhs.hdrToSdrWhiteNits == rhs.hdrToSdrWhiteNits;
 }
 
 static const char* orientation_to_string(uint32_t orientation) {
@@ -161,6 +169,7 @@ static inline void PrintTo(const DisplaySettings& settings, ::std::ostream* os) 
         << aidl::android::hardware::graphics::composer3::toString(settings.dimmingStage).c_str();
     *os << "\n    .renderIntent = "
         << aidl::android::hardware::graphics::composer3::toString(settings.renderIntent).c_str();
+    *os << "\n    .hdrToSdrWhiteNits = " << settings.hdrToSdrWhiteNits;
     *os << "\n}";
 }
 

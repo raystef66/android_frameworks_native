@@ -61,6 +61,44 @@ TEST_F(TonemapTest, generateShaderSkSLUniforms_containsDefaultUniforms) {
     EXPECT_GT(contentLumFloat, 0);
 }
 
+TEST_F(TonemapTest, generateShaderSkSLUniforms_containsAbsoluteHlgForSdr) {
+    tonemap::Metadata metadata{.displayMaxLuminance = 203.f, .absoluteHlgForSdr = true};
+    const auto uniforms = tonemap::getToneMapper()->generateShaderSkSLUniforms(metadata);
+
+    const auto uniform = std::find_if(uniforms.cbegin(), uniforms.cend(), [](const auto& data) {
+        return data.name == "in_libtonemap_absoluteHlgForSdr";
+    });
+    ASSERT_NE(uniforms.cend(), uniform);
+
+    float value = 0.f;
+    std::memcpy(&value, uniform->value.data(), uniform->value.size());
+    EXPECT_EQ(1.f, value);
+}
+
+TEST_F(TonemapTest, lookupTonemapGain_absoluteHlgForSdrKeepsReferenceWhiteNearSdrWhite) {
+    using aidl::android::hardware::graphics::common::Dataspace;
+
+    // libshaders scales a 75% HLG signal, the HDR reference white, to 264.96
+    static const constexpr float kHlgReferenceWhite = 264.96f;
+    static const constexpr float kDisplayMaxLuminance = 203.f;
+    const std::vector<tonemap::Color> colors = {
+            {.linearRGB = vec3(kHlgReferenceWhite), .xyz = vec3(kHlgReferenceWhite)}};
+    tonemap::Metadata metadata{.displayMaxLuminance = kDisplayMaxLuminance,
+                               .currentDisplayLuminance = 500.f};
+
+    const auto relativeGains =
+            tonemap::getToneMapper()->lookupTonemapGain(Dataspace::BT2020_ITU_HLG,
+                                                        Dataspace::DISPLAY_P3, colors, metadata);
+    metadata.absoluteHlgForSdr = true;
+    const auto absoluteGains =
+            tonemap::getToneMapper()->lookupTonemapGain(Dataspace::BT2020_ITU_HLG,
+                                                        Dataspace::DISPLAY_P3, colors, metadata);
+
+    // libshaders normalizes SDR output by the display max luminance, so 1.0 is SDR white
+    EXPECT_NEAR(0.24, relativeGains[0] * kHlgReferenceWhite / kDisplayMaxLuminance, 0.01);
+    EXPECT_NEAR(0.76, absoluteGains[0] * kHlgReferenceWhite / kDisplayMaxLuminance, 0.01);
+}
+
 TEST_F(TonemapTest, generateTonemapGainShaderSkSL_containsEntryPointForPQ) {
     const auto shader =
             tonemap::getToneMapper()

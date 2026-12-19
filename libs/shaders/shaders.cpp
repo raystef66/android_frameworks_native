@@ -283,7 +283,8 @@ ColorSpace toColorSpace(ui::Dataspace dataspace) {
 std::vector<tonemap::ShaderUniform> buildLinearEffectUniforms(
         const LinearEffect& linearEffect, const mat4& colorTransform, float maxDisplayLuminance,
         float currentDisplayLuminanceNits, float maxLuminance, AHardwareBuffer* buffer,
-        aidl::android::hardware::graphics::composer3::RenderIntent renderIntent) {
+        aidl::android::hardware::graphics::composer3::RenderIntent renderIntent,
+        bool absoluteHlgForSdr) {
     std::vector<tonemap::ShaderUniform> uniforms;
 
     auto inputColorSpace = toColorSpace(linearEffect.inputDataspace);
@@ -325,7 +326,8 @@ std::vector<tonemap::ShaderUniform> buildLinearEffectUniforms(
                                        ? currentDisplayLuminanceNits
                                        : maxDisplayLuminance,
                                .buffer = buffer,
-                               .renderIntent = renderIntent};
+                               .renderIntent = renderIntent,
+                               .absoluteHlgForSdr = absoluteHlgForSdr};
 
     for (const auto& uniform : tonemap::getToneMapper()->generateShaderSkSLUniforms(metadata)) {
         uniforms.push_back(uniform);

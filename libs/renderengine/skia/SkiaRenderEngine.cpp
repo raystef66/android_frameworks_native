@@ -653,15 +653,23 @@ sk_sp<SkShader> SkiaRenderEngine::createRuntimeEffectShader(
         }
 
         const auto hardwareBuffer = graphicBuffer ? graphicBuffer->toAHardwareBuffer() : nullptr;
+        // For an SDR output of a display that cannot show HDR, HDR may be tone mapped so that the
+        // HDR reference white ends up near SDR white, see DisplaySettings::hdrToSdrWhiteNits.
+        const bool hdrToSdrWhite = parameters.display.hdrToSdrWhiteNits > 0.f;
         return RuntimeEffectManager::createLinearEffectShader(shader, effect, runtimeEffect,
                                                               std::move(colorTransform),
-                                                              parameters.display.maxLuminance,
+                                                              hdrToSdrWhite
+                                                                      ? parameters.display
+                                                                                .hdrToSdrWhiteNits
+                                                                      : parameters.display
+                                                                                .maxLuminance,
                                                               parameters.display
                                                                       .currentLuminanceNits,
                                                               parameters.layer.source.buffer
                                                                       .maxLuminanceNits,
                                                               hardwareBuffer,
-                                                              parameters.display.renderIntent);
+                                                              parameters.display.renderIntent,
+                                                              hdrToSdrWhite);
     }
     return shader;
 }

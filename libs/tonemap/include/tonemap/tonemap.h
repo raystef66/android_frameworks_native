@@ -73,6 +73,14 @@ struct Metadata {
     // based on the output dataspace.
     aidl::android::hardware::graphics::composer3::RenderIntent renderIntent =
             aidl::android::hardware::graphics::composer3::RenderIntent::TONE_MAP_COLORIMETRIC;
+
+    // How HLG is tone mapped onto an SDR output. By default HLG is scaled relative to
+    // displayMaxLuminance, which puts the HDR reference white (a 75% HLG signal) at roughly a
+    // quarter of the SDR white level. If true, HLG is first converted to absolute light for the
+    // BT.2100 nominal 1000 nit display, which puts the HDR reference white at 203 nits, and is
+    // then tone mapped onto [0, displayMaxLuminance] with the same curve as PQ.
+    // This only changes the value of a uniform, not the shader program.
+    bool absoluteHlgForSdr = false;
 };
 
 // Utility class containing pre-processed conversions for a particular color

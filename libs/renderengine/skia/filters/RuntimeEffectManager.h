@@ -92,12 +92,14 @@ public:
     // communicating any HDR metadata.
     // * A RenderIntent that communicates the downstream renderintent for a physical display, for
     // image quality compensation.
+    // * Whether HLG is tone mapped onto SDR outputs like PQ, see tonemap::Metadata.
     static sk_sp<SkShader> createLinearEffectShader(
             sk_sp<SkShader> inputShader, const shaders::LinearEffect& linearEffect,
             sk_sp<SkRuntimeEffect> runtimeEffect, const mat4& colorTransform,
             float maxDisplayLuminance, float currentDisplayLuminanceNits, float maxLuminance,
             AHardwareBuffer* buffer,
-            aidl::android::hardware::graphics::composer3::RenderIntent renderIntent);
+            aidl::android::hardware::graphics::composer3::RenderIntent renderIntent,
+            bool absoluteHlgForSdr = false);
 
     std::array<sk_sp<SkRuntimeEffect>, kEffectCount> mKnownEffects;
 

@@ -102,10 +102,12 @@ struct LinearEffectHasher {
 std::string buildLinearEffectSkSL(const LinearEffect& linearEffect);
 
 // Generates a list of uniforms to set on the LinearEffect shader above.
+// absoluteHlgForSdr selects how HLG is tone mapped onto SDR outputs, see tonemap::Metadata.
 std::vector<tonemap::ShaderUniform> buildLinearEffectUniforms(
         const LinearEffect& linearEffect, const mat4& colorTransform, float maxDisplayLuminance,
         float currentDisplayLuminanceNits, float maxLuminance, AHardwareBuffer* buffer = nullptr,
         aidl::android::hardware::graphics::composer3::RenderIntent renderIntent =
-                aidl::android::hardware::graphics::composer3::RenderIntent::TONE_MAP_COLORIMETRIC);
+                aidl::android::hardware::graphics::composer3::RenderIntent::TONE_MAP_COLORIMETRIC,
+        bool absoluteHlgForSdr = false);
 
 } // namespace android::shaders

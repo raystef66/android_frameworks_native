@@ -101,6 +101,28 @@ ScaleVector getScale(const Rect& from, const Rect& to) {
             .y = static_cast<float>(to.height()) / from.height()};
 }
 
+// Luminance in nits of HDR content that ends up at SDR white when HDR layers are tone mapped for
+// a display that cannot show HDR, from debug.sf.hdr_to_sdr_white_nits (50 to 1000, the HDR
+// reference white is 203 nits). Unset or 0 keeps the default tone mapping, which maps HDR onto the
+// max luminance of the display and so shows it much darker than SDR content on such displays.
+float getHdrToSdrWhiteNits() {
+    static const float sNits = [] {
+        const int32_t nits = base::GetIntProperty("debug.sf.hdr_to_sdr_white_nits", 0, 0, 1000);
+        if (nits < 50) {
+            return 0.f;
+        }
+        ALOGI("Tone mapping HDR with %d nits at SDR white on displays without HDR support", nits);
+        return static_cast<float>(nits);
+    }();
+    return sNits;
+}
+
+bool isHdrTransfer(ui::Dataspace dataspace) {
+    const auto transfer = dataspace & ui::Dataspace::TRANSFER_MASK;
+    return transfer == static_cast<int32_t>(ui::Dataspace::TRANSFER_ST2084) ||
+            transfer == static_cast<int32_t>(ui::Dataspace::TRANSFER_HLG);
+}
+
 } // namespace
 
 std::shared_ptr<Output> createOutput(
@@ -1525,6 +1547,14 @@ renderengine::DisplaySettings Output::generateClientCompositionDisplaySettings(
             : mDisplayColorProfile->getHdrCapabilities().getDesiredMaxLuminance();
     clientCompositionDisplay.maxLuminance =
             mDisplayColorProfile->getHdrCapabilities().getDesiredMaxLuminance();
+
+    // If the display cannot show HDR, optionally tone map HDR layers so that the HDR reference
+    // white ends up near SDR white instead of far below it.
+    if (const float hdrToSdrWhiteNits = getHdrToSdrWhiteNits(); hdrToSdrWhiteNits > 0.f &&
+        !mDisplayColorProfile->hasHDR10Support() && !mDisplayColorProfile->hasHLGSupport() &&
+        !isHdrTransfer(clientCompositionDisplay.outputDataspace)) {
+        clientCompositionDisplay.hdrToSdrWhiteNits = hdrToSdrWhiteNits;
+    }
 
     float hdrSdrRatioMultiplier = 1.0f / getHdrSdrRatio(buffer);
     clientCompositionDisplay.targetLuminanceNits = outputState.clientTargetBrightness *

@@ -457,6 +457,42 @@ private:
         return nits <= 1.0 / 12.0 ? std::sqrt(3.0 * nits) : a * std::log(12.0 * nits - b) + c;
     }
 
+    // CPU version of libtonemap_ToneMapAbsoluteNits()
+    double toneMapAbsoluteNits(double nits, double maxInLumi, double maxOutLumi) {
+        const double x1 = maxOutLumi * 0.65;
+        const double y1 = x1;
+
+        const double x3 = maxInLumi;
+        const double y3 = maxOutLumi;
+
+        const double x2 = x1 + (x3 - x1) * 4.0 / 17.0;
+        const double y2 = maxOutLumi * 0.9;
+
+        const double greyNorm1 = OETF_ST2084(x1);
+        const double greyNorm2 = OETF_ST2084(x2);
+        const double greyNorm3 = OETF_ST2084(x3);
+
+        const double slope2 = (y2 - y1) / (greyNorm2 - greyNorm1);
+        const double slope3 = (y3 - y2) / (greyNorm3 - greyNorm2);
+
+        if (nits < x1) {
+            return nits;
+        }
+
+        if (nits > maxInLumi) {
+            return maxOutLumi;
+        }
+
+        const double greyNits = OETF_ST2084(nits);
+
+        if (greyNits <= greyNorm2) {
+            return (greyNits - greyNorm2) * slope2 + y2;
+        } else if (greyNits <= greyNorm3) {
+            return (greyNits - greyNorm3) * slope3 + y3;
+        }
+        return maxOutLumi;
+    }
+
 public:
     std::string generateTonemapGainShaderSkSL(
             aidl::android::hardware::graphics::common::Dataspace sourceDataspace,
@@ -470,6 +506,7 @@ public:
                 uniform float in_libtonemap_displayMaxLuminance;
                 uniform float in_libtonemap_inputMaxLuminance;
                 uniform float in_libtonemap_hlgGamma;
+                uniform float in_libtonemap_absoluteHlgForSdr;
             )");
         switch (sourceDataspaceInt & kTransferMask) {
             case kTransferST2084:
@@ -579,8 +616,70 @@ public:
                         // Follow BT 2100 and renormalize to max display luminance if we're
                         // tone-mapping down to SDR, as libshaders normalizes all SDR output from
                         // [0, maxDisplayLumins] -> [0, 1]
+                        //
+                        // If in_libtonemap_absoluteHlgForSdr is set, apply the BT 2100 OOTF for
+                        // the nominal 1000 nit display instead (a 75% signal becomes 203 nits)
+                        // and tone map the result like PQ, with 1000 nits as the input maximum.
                         program.append(R"(
+                                    float libtonemap_OETFTone(float channel) {
+                                        channel = channel / 10000.0;
+                                        float m1 = (2610.0 / 4096.0) / 4.0;
+                                        float m2 = (2523.0 / 4096.0) * 128.0;
+                                        float c1 = (3424.0 / 4096.0);
+                                        float c2 = (2413.0 / 4096.0) * 32.0;
+                                        float c3 = (2392.0 / 4096.0) * 32.0;
+
+                                        float tmp = pow(channel, float(m1));
+                                        tmp = (c1 + c2 * tmp) / (1.0 + c3 * tmp);
+                                        return pow(tmp, float(m2));
+                                    }
+
+                                    float libtonemap_ToneMapAbsoluteNits(float nits,
+                                                                         float maxInLumi,
+                                                                         float maxOutLumi) {
+                                        float x1 = maxOutLumi * 0.65;
+                                        float y1 = x1;
+
+                                        float x3 = maxInLumi;
+                                        float y3 = maxOutLumi;
+
+                                        float x2 = x1 + (x3 - x1) * 4.0 / 17.0;
+                                        float y2 = maxOutLumi * 0.9;
+
+                                        float greyNorm1 = libtonemap_OETFTone(x1);
+                                        float greyNorm2 = libtonemap_OETFTone(x2);
+                                        float greyNorm3 = libtonemap_OETFTone(x3);
+
+                                        float slope2 = (y2 - y1) / (greyNorm2 - greyNorm1);
+                                        float slope3 = (y3 - y2) / (greyNorm3 - greyNorm2);
+
+                                        if (nits < x1) {
+                                            return nits;
+                                        }
+
+                                        if (nits > maxInLumi) {
+                                            return maxOutLumi;
+                                        }
+
+                                        float greyNits = libtonemap_OETFTone(nits);
+
+                                        if (greyNits <= greyNorm2) {
+                                            nits = (greyNits - greyNorm2) * slope2 + y2;
+                                        } else if (greyNits <= greyNorm3) {
+                                            nits = (greyNits - greyNorm3) * slope3 + y3;
+                                        } else {
+                                            nits = maxOutLumi;
+                                        }
+
+                                        return nits;
+                                    }
+
                                     float libtonemap_ToneMapTargetNits(float maxRGB) {
+                                        if (in_libtonemap_absoluteHlgForSdr > 0.5) {
+                                            float nits = maxRGB * pow(maxRGB / 1000.0, 0.2);
+                                            return libtonemap_ToneMapAbsoluteNits(nits, 1000.0,
+                                                    in_libtonemap_displayMaxLuminance);
+                                        }
                                         return maxRGB
                                                 * pow(maxRGB / 1000.0, in_libtonemap_hlgGamma - 1)
                                                 * in_libtonemap_displayMaxLuminance / 1000.0;
@@ -615,7 +714,7 @@ public:
         // Hardcode the max content luminance to a "reasonable" level
         static const constexpr float kContentMaxLuminance = 4000.f;
         std::vector<ShaderUniform> uniforms;
-        uniforms.reserve(3);
+        uniforms.reserve(4);
         uniforms.push_back({.name = "in_libtonemap_displayMaxLuminance",
                             .value = buildUniformValue<float>(metadata.displayMaxLuminance)});
         uniforms.push_back({.name = "in_libtonemap_inputMaxLuminance",
@@ -623,6 +722,9 @@ public:
         uniforms.push_back({.name = "in_libtonemap_hlgGamma",
                             .value = buildUniformValue<float>(
                                     computeHlgGamma(metadata.currentDisplayLuminance))});
+        uniforms.push_back({.name = "in_libtonemap_absoluteHlgForSdr",
+                            .value = buildUniformValue<float>(
+                                    metadata.absoluteHlgForSdr ? 1.f : 0.f)});
         return uniforms;
     }
 
@@ -712,8 +814,15 @@ public:
                             targetNits = maxRGB;
                             break;
                         default:
-                            targetNits = maxRGB * pow(maxRGB / 1000.0, hlgGamma - 1) *
-                                    metadata.displayMaxLuminance / 1000.0;
+                            if (metadata.absoluteHlgForSdr) {
+                                targetNits =
+                                        toneMapAbsoluteNits(maxRGB *
+                                                                    std::pow(maxRGB / 1000.0, 0.2),
+                                                            1000.0, metadata.displayMaxLuminance);
+                            } else {
+                                targetNits = maxRGB * pow(maxRGB / 1000.0, hlgGamma - 1) *
+                                        metadata.displayMaxLuminance / 1000.0;
+                            }
                             break;
                     }
                     break;
