@@ -244,6 +244,17 @@ float getDensityFromProperty(const char* property, bool required) {
     return density;
 }
 
+// Some panels are not HDR panels, but the composer still reports HDR10, HLG
+// and HDR10+ for them, because the display engine could process HDR layers.
+// The display engine then tone maps HDR layers on its own and shows them
+// washed out. With this set, SurfaceFlinger drops the HDR capabilities of
+// internal displays: apps pick SDR streams, and HDR layers are tone mapped by
+// RenderEngine on the GPU.
+bool hideInternalHdrCapabilities() {
+    static const bool sHide = base::GetBoolProperty("debug.sf.hide_hdr_capabilities", false);
+    return sHide;
+}
+
 // Currently we only support V0_SRGB and DISPLAY_P3 as composition preference.
 bool validateCompositionDataspace(Dataspace dataspace) {
     return dataspace == Dataspace::V0_SRGB || dataspace == Dataspace::DISPLAY_P3;
@@ -4199,6 +4210,7 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
     creationArgs.displaySurface = displaySurface;
     creationArgs.hasWideColorGamut = false;
     creationArgs.supportedPerFrameMetadata = 0;
+    bool isInternal = false;
 
     if (const auto physicalIdOpt =
                 compositionDisplay->getDisplayIdVariant().and_then(asPhysicalDisplayId)) {
@@ -4215,6 +4227,7 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
         mPhysicalDisplays.get(physicalId)
                 .transform(&PhysicalDisplay::snapshotRef)
                 .transform(ftl::unit_fn([&](const display::DisplaySnapshot& snapshot) {
+                    isInternal = snapshot.connectionType() == ui::DisplayConnectionType::Internal;
                     for (const auto mode : snapshot.colorModes()) {
                         creationArgs.hasWideColorGamut |= ui::isWideColorMode(mode);
                         creationArgs.hwcColorModes
@@ -4226,6 +4239,12 @@ sp<DisplayDevice> SurfaceFlinger::setupNewDisplayDeviceInternal(
     if (const auto id = compositionDisplay->getDisplayIdVariant().and_then(
                 asHalDisplayId<DisplayIdVariant>)) {
         getHwComposer().getHdrCapabilities(*id, &creationArgs.hdrCapabilities);
+        if (isInternal && hideInternalHdrCapabilities() &&
+            !creationArgs.hdrCapabilities.getSupportedHdrTypes().empty()) {
+            ALOGI("Hiding the HDR capabilities of internal display %" PRIu64, id->value);
+            // No HDR types, and no luminance: the color profile falls back to its defaults
+            creationArgs.hdrCapabilities = HdrCapabilities();
+        }
         creationArgs.supportedPerFrameMetadata = getHwComposer().getSupportedPerFrameMetadata(*id);
     }
 
